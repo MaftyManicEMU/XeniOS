@@ -7724,8 +7724,10 @@ static constexpr NSInteger kXeniaDiscussionPreviewCount = 3;
 - (UIView*)versionFooterView {
   NSString* footer_text = xe_user_facing_build_label(xe_current_compat_report_build_info());
   const BOOL has_footer_text = footer_text.length > 0;
+  NSString* memorial_text = @"XeniOS is one of several apps with dedication keeping the memory of "
+                            @"\"Lily\" alive 11/03/2023";
   UIView* footer =
-      [[[UIView alloc] initWithFrame:CGRectMake(0, 0, 1, has_footer_text ? 126 : 78)] autorelease];
+      [[[UIView alloc] initWithFrame:CGRectMake(0, 0, 1, has_footer_text ? 176 : 78)] autorelease];
   footer.backgroundColor = [UIColor clearColor];
 
   UILabel* links_label = [[[UILabel alloc] init] autorelease];
@@ -7761,6 +7763,7 @@ static constexpr NSInteger kXeniaDiscussionPreviewCount = 3;
 
   UIView* build_separator = nil;
   UILabel* build_label = nil;
+  UILabel* memorial_label = nil;
   if (has_footer_text) {
     build_separator = [[[UIView alloc] init] autorelease];
     build_separator.translatesAutoresizingMaskIntoConstraints = NO;
@@ -7776,6 +7779,16 @@ static constexpr NSInteger kXeniaDiscussionPreviewCount = 3;
     build_label.numberOfLines = 1;
     xe_apply_label_font(build_label, UIFontTextStyleFootnote, 14.0, UIFontWeightMedium);
     [footer addSubview:build_label];
+
+    memorial_label = [[[UILabel alloc] init] autorelease];
+    memorial_label.translatesAutoresizingMaskIntoConstraints = NO;
+    memorial_label.backgroundColor = [UIColor clearColor];
+    memorial_label.text = memorial_text;
+    memorial_label.textAlignment = NSTextAlignmentCenter;
+    memorial_label.textColor = [XeniaTheme textSecondary];
+    memorial_label.numberOfLines = 0;
+    xe_apply_label_font(memorial_label, UIFontTextStyleCaption1, 12.0, UIFontWeightRegular);
+    [footer addSubview:memorial_label];
   }
 
   NSMutableArray<NSLayoutConstraint*>* constraints = [NSMutableArray arrayWithArray:@[
@@ -7797,7 +7810,10 @@ static constexpr NSInteger kXeniaDiscussionPreviewCount = 3;
       [build_label.topAnchor constraintEqualToAnchor:build_separator.bottomAnchor constant:12],
       [build_label.leadingAnchor constraintEqualToAnchor:footer.leadingAnchor constant:24],
       [build_label.trailingAnchor constraintEqualToAnchor:footer.trailingAnchor constant:-24],
-      [build_label.bottomAnchor constraintEqualToAnchor:footer.bottomAnchor constant:-8],
+      [memorial_label.topAnchor constraintEqualToAnchor:build_label.bottomAnchor constant:8],
+      [memorial_label.leadingAnchor constraintEqualToAnchor:footer.leadingAnchor constant:24],
+      [memorial_label.trailingAnchor constraintEqualToAnchor:footer.trailingAnchor constant:-24],
+      [memorial_label.bottomAnchor constraintEqualToAnchor:footer.bottomAnchor constant:-8],
     ]];
   } else {
     [constraints addObject:[links_row.bottomAnchor constraintEqualToAnchor:footer.bottomAnchor
@@ -8195,10 +8211,29 @@ static constexpr NSInteger kXeniaDiscussionPreviewCount = 3;
     if (self->compat_data_ && [self->compat_data_ isEqualToDictionary:data]) {
       return;
     }
+    std::filesystem::path focused_path;
+    const BOOL has_focused_path =
+        self->focused_game_index_ >= 0 &&
+        self->focused_game_index_ < static_cast<NSInteger>(self->discovered_games_.size());
+    if (has_focused_path) {
+      focused_path = self->discovered_games_[static_cast<size_t>(self->focused_game_index_)].path;
+    }
     [self->compat_data_ release];
     self->compat_data_ = [data retain];
     [self applyCompatDataToDiscoveredGames];
+    SortDiscoveredGames(&self->discovered_games_);
+    if (has_focused_path) {
+      auto focused_it = std::find_if(
+          self->discovered_games_.begin(), self->discovered_games_.end(),
+          [&focused_path](const IOSDiscoveredGame& game) { return game.path == focused_path; });
+      if (focused_it != self->discovered_games_.end()) {
+        self->focused_game_index_ =
+            static_cast<NSInteger>(std::distance(self->discovered_games_.begin(), focused_it));
+      }
+    }
     [self.importedGamesCollectionView reloadData];
+    [self rebuildLauncherFocusGraph];
+    [self applyLauncherFocusVisuals];
   });
 }
 
@@ -8207,10 +8242,29 @@ static constexpr NSInteger kXeniaDiscussionPreviewCount = 3;
   if (!cached_compat_data) {
     return;
   }
+  std::filesystem::path focused_path;
+  const BOOL has_focused_path =
+      focused_game_index_ >= 0 &&
+      focused_game_index_ < static_cast<NSInteger>(discovered_games_.size());
+  if (has_focused_path) {
+    focused_path = discovered_games_[static_cast<size_t>(focused_game_index_)].path;
+  }
   [compat_data_ release];
   compat_data_ = [cached_compat_data retain];
   [self applyCompatDataToDiscoveredGames];
+  SortDiscoveredGames(&discovered_games_);
+  if (has_focused_path) {
+    auto focused_it = std::find_if(
+        discovered_games_.begin(), discovered_games_.end(),
+        [&focused_path](const IOSDiscoveredGame& game) { return game.path == focused_path; });
+    if (focused_it != discovered_games_.end()) {
+      focused_game_index_ =
+          static_cast<NSInteger>(std::distance(discovered_games_.begin(), focused_it));
+    }
+  }
   [self.importedGamesCollectionView reloadData];
+  [self rebuildLauncherFocusGraph];
+  [self applyLauncherFocusVisuals];
 }
 
 - (void)setButton:(UIButton*)button controllerFocused:(BOOL)focused {
@@ -8223,6 +8277,18 @@ static constexpr NSInteger kXeniaDiscussionPreviewCount = 3;
   button.layer.shadowColor = [XeniaTheme accent].CGColor;
   button.layer.shadowOpacity = focused ? 0.35f : 0.0f;
   button.layer.shadowRadius = focused ? 6.0f : 0.0f;
+  button.layer.shadowOffset = CGSizeZero;
+}
+
+- (void)clearButtonFocusChrome:(UIButton*)button {
+  if (!button) {
+    return;
+  }
+  button.layer.cornerRadius = XeniaRadiusMd;
+  button.layer.borderWidth = 0.0f;
+  button.layer.borderColor = [UIColor clearColor].CGColor;
+  button.layer.shadowOpacity = 0.0f;
+  button.layer.shadowRadius = 0.0f;
   button.layer.shadowOffset = CGSizeZero;
 }
 
@@ -8346,9 +8412,9 @@ static constexpr NSInteger kXeniaDiscussionPreviewCount = 3;
 - (void)applyLauncherFocusVisuals {
   if (!controller_navigation_was_enabled_) {
     launcher_library_focus_active_ = NO;
-    [self setButton:self.settingsButton controllerFocused:NO];
-    [self setButton:self.profileButton controllerFocused:NO];
-    [self setButton:self.openGameButton controllerFocused:NO];
+    [self clearButtonFocusChrome:self.settingsButton];
+    [self clearButtonFocusChrome:self.profileButton];
+    [self clearButtonFocusChrome:self.openGameButton];
     if (focused_game_index_ >= 0 && focused_game_index_ < static_cast<NSInteger>(discovered_games_.size())) {
       NSIndexPath* focused_path = [NSIndexPath indexPathForItem:focused_game_index_ inSection:0];
       [self.importedGamesCollectionView reloadItemsAtIndexPaths:@[ focused_path ]];
@@ -8362,9 +8428,12 @@ static constexpr NSInteger kXeniaDiscussionPreviewCount = 3;
   BOOL import_focused = current_focus == kLauncherFocusImport;
   BOOL library_focused = current_focus == kLauncherFocusLibrary;
 
-  [self setButton:self.settingsButton controllerFocused:settings_focused];
-  [self setButton:self.profileButton controllerFocused:profile_focused];
-  [self setButton:self.openGameButton controllerFocused:import_focused];
+  (void)settings_focused;
+  (void)profile_focused;
+  (void)import_focused;
+  [self clearButtonFocusChrome:self.settingsButton];
+  [self clearButtonFocusChrome:self.profileButton];
+  [self clearButtonFocusChrome:self.openGameButton];
 
   if (library_focused && focused_game_index_ < 0 && !discovered_games_.empty()) {
     [self setFocusedGameIndex:0 scroll:NO];
@@ -10028,7 +10097,7 @@ static constexpr NSInteger kXeniaDiscussionPreviewCount = 3;
   };
 
   std::set<std::filesystem::path> seen_paths;
-  std::map<uint32_t, size_t> title_id_to_index;
+  std::map<std::pair<int, uint32_t>, size_t> title_id_to_index;
   for (const auto& root : scan_roots) {
     std::error_code ec;
     if (!std::filesystem::exists(root, ec)) {
@@ -10064,13 +10133,14 @@ static constexpr NSInteger kXeniaDiscussionPreviewCount = 3;
           if (game.title_id && title_name_cache) {
             NSString* key = [NSString stringWithFormat:@"%08x", game.title_id];
             NSString* cached = [title_name_cache objectForKey:key];
-            if (cached.length > 0) {
+            if (cached.length > 0 && game.system == xe::ui::IOSGameSystem::kXbox360) {
               game.title = NormalizeGameTitleForUI(
                   std::string([cached UTF8String]));
             }
           }
           if (game.title_id) {
-            auto existing = title_id_to_index.find(game.title_id);
+            auto title_key = std::make_pair(static_cast<int>(game.system), game.title_id);
+            auto existing = title_id_to_index.find(title_key);
             if (existing != title_id_to_index.end()) {
               int old_pri = format_priority(
                   discovered_games_[existing->second].path);
@@ -10081,7 +10151,7 @@ static constexpr NSInteger kXeniaDiscussionPreviewCount = 3;
               ++it;
               continue;
             }
-            title_id_to_index[game.title_id] = discovered_games_.size();
+            title_id_to_index[title_key] = discovered_games_.size();
           }
           discovered_games_.push_back(std::move(game));
         }
@@ -10098,20 +10168,15 @@ static constexpr NSInteger kXeniaDiscussionPreviewCount = 3;
       continue;
     }
     std::error_code ec;
-    if (std::filesystem::exists(xe_title_content_root(game.title_id), ec)) {
+    if (game.system == xe::ui::IOSGameSystem::kXbox360 &&
+        std::filesystem::exists(xe_title_content_root(game.title_id), ec)) {
       game.has_installed_content = true;
     }
   }
 
   [self applyCompatDataToDiscoveredGames];
 
-  std::sort(discovered_games_.begin(), discovered_games_.end(),
-            [](const IOSDiscoveredGame& a, const IOSDiscoveredGame& b) {
-              if (a.title == b.title) {
-                return a.path.filename().string() < b.path.filename().string();
-              }
-              return a.title < b.title;
-            });
+  SortDiscoveredGames(&discovered_games_);
 
   [self.importedGamesCollectionView reloadData];
   self.importedGamesEmptyLabel.hidden = !discovered_games_.empty();
@@ -10132,13 +10197,17 @@ static constexpr NSInteger kXeniaDiscussionPreviewCount = 3;
     game.compat_status.clear();
     game.compat_perf.clear();
     game.compat_notes.clear();
-    if (!compat_data_ || !game.title_id) {
+    if (!compat_data_ || !game.title_id || !xe_game_system_supports_compatibility(game.system)) {
       continue;
     }
     NSString* key = [NSString stringWithFormat:@"%08X", game.title_id];
     NSDictionary* info = [compat_data_ objectForKey:key];
     if (!info) {
       continue;
+    }
+    NSString* title = xe_string_from_object(info[@"title"]);
+    if (title.length > 0) {
+      game.title = NormalizeGameTitleForUI(std::string([title UTF8String]));
     }
     NSDictionary* summary = xe_preferred_summary_from_compat_info(info);
     NSDictionary* source = summary ?: info;
@@ -10873,23 +10942,7 @@ static constexpr NSInteger kXeniaDiscussionPreviewCount = 3;
       collectionView.window.screen ? collectionView.window.screen.scale : UIScreen.mainScreen.scale;
   CGFloat left_inset = floor((remainder * 0.5f) * screen_scale) / screen_scale;
   CGFloat right_inset = MAX(remainder - left_inset, 0.0f);
-
-  NSInteger item_count = [collectionView numberOfItemsInSection:section];
-  CGFloat top_inset = 0.0f;
-  CGFloat bottom_inset = 0.0f;
-  if (item_count > 0) {
-    NSInteger rows = (item_count + columns - 1) / columns;
-    CGFloat line_spacing = [self launcherGridLineSpacingForCollectionView:collectionView];
-    CGFloat image_height = ceil(tile_width * 300.0f / 219.0f);
-    CGFloat tile_height =
-        image_height + [self launcherGridTitleHeightForCollectionView:collectionView];
-    CGFloat consumed_height = tile_height * rows + line_spacing * MAX(rows - 1, 0);
-    CGFloat vertical_remainder = MAX(collectionView.bounds.size.height - consumed_height, 0.0f);
-    top_inset = floor((vertical_remainder * 0.5f) * screen_scale) / screen_scale;
-    bottom_inset = MAX(vertical_remainder - top_inset, 0.0f);
-  }
-
-  return UIEdgeInsetsMake(top_inset, left_inset, bottom_inset, right_inset);
+  return UIEdgeInsetsMake(0.0f, left_inset, 0.0f, right_inset);
 }
 
 - (void)viewDidLayoutSubviews {
